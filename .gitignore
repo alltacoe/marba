@@ -1,0 +1,28 @@
+# Git ignore file for Interactive Map Server
+
+# Python cache & compiled files
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local database / persistent pins state (created dynamically by server)
+pins.json
+
+# Local backups
+*.bak
+*.tmp
+
+# Agent / AI Assistant workspace settings
+.agent/
+.agents/
+.gemini/
+
+# Editor settings
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp

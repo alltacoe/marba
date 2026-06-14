@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>สำนักงานสาธารณสุขจังหวัดนครราชสีมา - ระบบแผนที่โรคระบาด</title>
+    <meta name="description" content="ระบบแผนที่ดาวเทียมเชิงโต้ตอบ สำหรับติดตามโรคระบาด ปักหมุด กำหนดรัศมี และตรวจสอบเขตปกครองท้องถิ่นไทย - สำนักงานสาธารณสุขจังหวัดนครราชสีมา">
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+
+    <!-- FontAwesome for Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
+
+    <!-- Favicon -->
+    <link rel="icon" type="image/png" href="logo.png">
+
+    <!-- Custom Style -->
+    <link rel="stylesheet" href="index.css?v=10">
+</head>
+<body>
+    <!-- Mobile Top Bar -->
+    <div class="mobile-topbar" id="mobile-topbar">
+        <button class="mobile-menu-btn" id="mobile-menu-btn" title="เปิด/ปิดเมนู" aria-label="Toggle menu">
+            <i class="fa-solid fa-bars" id="menu-icon"></i>
+        </button>
+        <div class="mobile-logo">
+            <img src="logo.png" alt="สสจ.นครราชสีมา logo" class="logo-img-mobile" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex'" />
+            <i class="fa-solid fa-shield-heart" style="display:none;"></i>
+            <span>สสจ.นครราชสีมา</span>
+        </div>
+        <button id="theme-toggle-mobile" class="icon-btn mobile-theme-btn" title="สลับโหมด มืด/สว่าง">
+            <i class="fa-solid fa-moon"></i>
+        </button>
+    </div>
+
+    <!-- Sidebar Overlay (mobile) -->
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+    <div class="app-container">
+        <!-- Sidebar Panel -->
+        <aside class="sidebar" id="sidebar">
+            <!-- Header (Desktop) -->
+            <header class="sidebar-header">
+                <div class="logo">
+                    <img src="logo.png" alt="สสจ.นครราชสีมา logo" class="logo-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='inline'" />
+                    <i class="fa-solid fa-shield-heart" style="display:none;"></i>
+                    <div class="logo-text">
+                        <span class="logo-title">สสจ.นครราชสีมา</span>
+                        <span class="logo-subtitle">ระบบแผนที่โรคระบาด</span>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <button id="theme-toggle" class="icon-btn" title="สลับโหมด มืด/สว่าง">
+                        <i class="fa-solid fa-moon"></i>
+                    </button>
+                    <button class="icon-btn sidebar-close-btn" id="sidebar-close-btn" title="ปิดเมนู">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </header>
+
+            <!-- Scrollable Content Area -->
+            <div class="sidebar-body">
+                <!-- Search Area -->
+                <section class="sidebar-section">
+                    <h3 class="section-title"><i class="fa-solid fa-magnifying-glass"></i> ค้นหาสถานที่</h3>
+                    <div class="search-box">
+                        <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                        <input type="text" id="search-input" placeholder="ค้นหาจุดสำคัญหรือพิกัด..." />
+                        <button id="search-btn" class="primary-btn">ค้นหา</button>
+                    </div>
+                    <div id="search-results" class="search-results-panel hidden"></div>
+                </section>
+
+                <!-- Add Pin Section -->
+                <section class="sidebar-section">
+                    <h3 class="section-title"><i class="fa-solid fa-location-dot"></i> ปักหมุดแบบระบุพิกัด</h3>
+                    <div class="manual-pin-form">
+                        <div class="input-group">
+                            <label for="pin-label">ชื่อสถานที่</label>
+                            <input type="text" id="pin-label" placeholder="ระบุป้ายกำกับ (เช่น หมุดกึ่งกลาง)" />
+                        </div>
+                        <div class="input-row">
+                            <div class="input-group">
+                                <label for="pin-lat">ละติจูด (Lat)</label>
+                                <input type="number" id="pin-lat" step="any" placeholder="เช่น 13.7563" />
+                            </div>
+                            <div class="input-group">
+                                <label for="pin-lng">ลองจิจูด (Lng)</label>
+                                <input type="number" id="pin-lng" step="any" placeholder="เช่น 100.5018" />
+                            </div>
+                        </div>
+                        <div class="input-row" style="margin-bottom: 12px;">
+                            <button type="button" id="gps-autofill-btn" class="secondary-btn" style="border-color: var(--accent-color); background-color: var(--accent-glow);"><i class="fa-solid fa-location-crosshairs"></i> ดึงพิกัดจาก GPS</button>
+                        </div>
+                        <div class="input-row">
+                            <div class="input-group">
+                                <label for="pin-radius">รัศมี (เมตร)</label>
+                                <input type="number" id="pin-radius" value="1000" min="10" placeholder="เช่น 1000" />
+                            </div>
+                            <div class="input-group">
+                                <label for="pin-color">สีวงกลม</label>
+                                <div class="color-picker-wrapper">
+                                    <input type="color" id="pin-color" value="#0088ff" />
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Report Type Selector -->
+                        <div class="input-group" style="margin-bottom: 14px;">
+                            <label>ประเภทการรายงาน</label>
+                            <div class="report-type-grid" id="report-type-grid">
+                                <button type="button" class="report-type-chip active" data-type="general" data-color="#3b82f6" data-icon="fa-circle-info">
+                                    <i class="fa-solid fa-circle-info"></i>
+                                    <span>ทั่วไป</span>
+                                </button>
+                                <button type="button" class="report-type-chip" data-type="dengue" data-color="#ef4444" data-icon="fa-droplet">
+                                    <i class="fa-solid fa-droplet"></i>
+                                    <span>ไข้เลือดออก</span>
+                                </button>
+                                <button type="button" class="report-type-chip" data-type="meningitis" data-color="#f97316" data-icon="fa-head-side-virus">
+                                    <i class="fa-solid fa-head-side-virus"></i>
+                                    <span>ไข้หูดับ</span>
+                                </button>
+                                <button type="button" class="report-type-chip" data-type="rabies" data-color="#a855f7" data-icon="fa-paw">
+                                    <i class="fa-solid fa-paw"></i>
+                                    <span>สุนัขบ้า</span>
+                                </button>
+                                <button type="button" class="report-type-chip" data-type="cluster" data-color="#eab308" data-icon="fa-circle-nodes">
+                                    <i class="fa-solid fa-circle-nodes"></i>
+                                    <span>คลัสเตอร์</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <button id="add-pin-btn" class="secondary-btn"><i class="fa-solid fa-plus"></i> เพิ่มหมุดบนแผนที่</button>
+
+                    </div>
+                </section>
+
+                <!-- Pins List -->
+                <section class="sidebar-section list-section">
+                    <div class="section-header">
+                        <h3 class="section-title"><i class="fa-solid fa-list-ul"></i> หมุดที่ปักไว้ (<span id="pins-count">0</span>)</h3>
+                        <button id="clear-all-btn" class="text-btn text-danger hidden">ลบทั้งหมด</button>
+                    </div>
+                    <div class="pins-list-container" id="pins-list">
+                        <div class="empty-state">
+                            <i class="fa-solid fa-map-pin"></i>
+                            <p>ยังไม่มีการปักหมุด</p>
+                            <span>คลิกบนแผนที่โดยตรง หรือระบุพิกัดด้านบนเพื่อเพิ่มหมุด</span>
+                        </div>
+                    </div>
+                </section>
+            </div>
+
+            <!-- Export / Import Section -->
+            <footer class="sidebar-footer">
+                <button id="export-btn" class="footer-btn"><i class="fa-solid fa-download"></i> ส่งออก JSON</button>
+                <label for="import-file" class="footer-btn text-center cursor-pointer">
+                    <i class="fa-solid fa-upload"></i> นำเข้าไฟล์
+                    <input type="file" id="import-file" accept=".json" class="hidden" />
+                </label>
+            </footer>
+        </aside>
+
+        <!-- Main Map Area -->
+        <main class="map-wrapper">
+            <div id="map"></div>
+            <!-- Floating Locate Button (GPS) -->
+            <button class="fab-gps" id="fab-gps" title="ปักหมุดตำแหน่งปัจจุบัน (GPS)" aria-label="Locate me">
+                <i class="fa-solid fa-location-crosshairs"></i>
+            </button>
+            <!-- Floating Action Button (Mobile) -->
+            <button class="fab" id="fab-add-pin" title="เพิ่มหมุด (คลิกบนแผนที่)" aria-label="Add pin">
+                <i class="fa-solid fa-location-dot"></i>
+            </button>
+        </main>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <!-- Custom Logic -->
+    <script src="app.js?v=18"></script>
+</body>
+</html>
