@@ -797,6 +797,23 @@ button {
     gap: 4px;
 }
 
+/* Custom Pin Tooltip */
+.pin-permanent-tooltip {
+    background-color: var(--glass-bg);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow-sm);
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    padding: 4px 8px;
+    backdrop-filter: var(--glass-blur);
+    transition: opacity 0.2s ease, visibility 0.2s ease;
+}
+.pin-permanent-tooltip::before {
+    border-bottom-color: var(--border-color);
+}
+
 .popup-title {
     font-weight: 700;
     font-size: 0.85rem;

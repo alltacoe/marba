@@ -276,7 +276,10 @@ function initMap() {
         center: defaultLocation,
         zoom: 9,
         layers: [basemaps.googleHybrid], // Default layer: Google Hybrid
-        zoomControl: false
+        zoomControl: false,
+        zoomDelta: 0.05,
+        zoomSnap: 0.05,
+        wheelPxPerZoomLevel: 300
     });
 
     // Layer Controls
@@ -313,6 +316,9 @@ function initMap() {
             if (menuIcon) menuIcon.className = "fa-solid fa-bars";
         }
     });
+
+    map.on("moveend", updateTooltipVisibility);
+    map.on("zoomend", updateTooltipVisibility);
 }
 
 // ==============================================================================
@@ -1053,71 +1059,59 @@ function getSamplePointsInRadius(centerLat, centerLng, radiusMeters) {
     return points;
 }
 
-function parseVillageFromAddress(address) {
-    if (!address) return null;
+function getFeatureCentroid(feature) {
+    const geom = feature.geometry;
+    let sumX = 0, sumY = 0, count = 0;
 
-    const villageName = address.village || address.hamlet || address.locality || "";
-    if (!villageName) return null;
-
-    let moo = address.moo || address["addr:moo"] || "";
-    if (!moo) {
-        const mooMatch = villageName.match(/หมู่ที่\s*(\d+)/);
-        if (mooMatch) moo = mooMatch[1];
-    }
-
-    let tambon = address.subdistrict || address.municipality || address.neighbourhood || "";
-    if (tambon && !tambon.includes("ตำบล") && !tambon.includes("แขวง")) {
-        tambon = `ตำบล${tambon}`;
-    }
-
-    return {
-        moo: moo || null,
-        villageName: villageName.trim(),
-        tambon: tambon.trim(),
-    };
-}
-
-function formatVillageLine(village) {
-    const mooText = village.moo ? `หมู่ที่ ${village.moo} ` : "";
-    const tambonText = village.tambon ? ` (${village.tambon})` : "";
-    return `${mooText}${village.villageName}${tambonText}`;
-}
-
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function scanVillagesInRadius(centerLat, centerLng, radiusMeters) {
-    const points = getSamplePointsInRadius(centerLat, centerLng, radiusMeters);
-    const villageMap = new Map();
-
-    for (const point of points) {
-        try {
-            const url = `https://nominatim.openstreetmap.org/reverse?lat=${point.lat}&lon=${point.lng}&format=json&accept-language=th&addressdetails=1`;
-            const resp = await fetch(url, {
-                headers: { "User-Agent": "InteractiveMapApp/1.0" },
-            });
-            if (!resp.ok) continue;
-
-            const data = await resp.json();
-            const parsed = parseVillageFromAddress(data.address);
-            if (!parsed) continue;
-
-            const key = `${parsed.moo || ""}|${parsed.villageName}|${parsed.tambon}`;
-            villageMap.set(key, parsed);
-        } catch (err) {
-            console.warn("Village reverse geocode error:", err);
+    const processRing = (ring) => {
+        for (const [x, y] of ring) {
+            sumX += x; sumY += y; count++;
         }
+    };
 
-        await sleep(1100);
+    if (geom.type === 'Polygon') {
+        geom.coordinates.forEach(ring => processRing(ring));
+    } else if (geom.type === 'MultiPolygon') {
+        geom.coordinates.forEach(poly => poly.forEach(ring => processRing(ring)));
     }
 
-    return Array.from(villageMap.values()).sort((a, b) => {
-        const byTambon = a.tambon.localeCompare(b.tambon, "th");
-        if (byTambon !== 0) return byTambon;
-        return (parseInt(a.moo, 10) || 999) - (parseInt(b.moo, 10) || 999);
-    });
+    return count > 0 ? { lat: sumY / count, lng: sumX / count } : null;
 }
+
+function scanVillagesInRadius(centerLat, centerLng, radiusMeters) {
+    if (!subdistrictsGeoJSON) return [];
+
+    const dLat = radiusMeters / 111000;
+    const dLon = radiusMeters / (111000 * Math.cos(centerLat * Math.PI / 180));
+    const bboxMinX = centerLng - dLon, bboxMaxX = centerLng + dLon;
+    const bboxMinY = centerLat - dLat, bboxMaxY = centerLat + dLat;
+
+    const results = [];
+
+    for (const f of subdistrictsGeoJSON.features) {
+        if (!f.bbox) continue;
+        if (f.bbox.minX > bboxMaxX || f.bbox.maxX < bboxMinX ||
+            f.bbox.minY > bboxMaxY || f.bbox.maxY < bboxMinY) continue;
+
+        const centroid = getFeatureCentroid(f);
+        if (!centroid) continue;
+
+        const dist = getDistance(centerLat, centerLng, centroid.lat, centroid.lng);
+        if (dist > radiusMeters) continue;
+
+        const props = f.properties;
+        const isBkk = (props.pro_th || '').includes('กรุงเทพ');
+        const prefix = isBkk ? 'แขวง' : 'ตำบล';
+        const ampPrefix = isBkk ? 'เขต' : 'อำเภอ';
+        const tam = props.tam_th.startsWith(prefix) ? props.tam_th : prefix + props.tam_th;
+        const amp = props.amp_th.startsWith(ampPrefix) ? props.amp_th : ampPrefix + props.amp_th;
+
+        results.push({ name: tam, amphoe: amp, dist });
+    }
+
+    return results.sort((a, b) => a.dist - b.dist);
+}
+
 
 function renderRadiusScanResults(cat, hospitals, villages, villagesLoading = false) {
     const hasVillages = villages && villages.length > 0;
@@ -1126,8 +1120,7 @@ function renderRadiusScanResults(cat, hospitals, villages, villagesLoading = fal
         cat.tambons.length > 0 ||
         cat.amphoes.length > 0 ||
         hospitals.length > 0 ||
-        hasVillages ||
-        villagesLoading;
+        hasVillages;
 
     if (!hasAny) {
         return `<div style="color: var(--text-muted); text-align: center; padding: 4px;">ไม่พบข้อมูลในรัศมีนี้</div>`;
@@ -1147,33 +1140,14 @@ function renderRadiusScanResults(cat, hospitals, villages, villagesLoading = fal
         </div>`;
     }
 
-    html += `<div>
-        <b style="color: var(--text-primary); display: flex; align-items: center; gap: 4px;">
-            <i class="fa-solid fa-house-chimney" style="color: #f97316; font-size: 0.8rem;"></i>
-            <span>หมู่ที่ / หมู่บ้าน ในรัศมี:</span>
-        </b>`;
-
-    if (villagesLoading) {
-        html += `<div style="color: var(--text-muted); text-align: center; padding: 6px 0 2px; font-size: 0.72rem;">
-            <i class="fa-solid fa-spinner fa-spin" style="margin-right: 5px;"></i> กำลังค้นหาหมู่บ้าน...
-        </div>`;
-    } else if (hasVillages) {
-        html += `<ul style="padding-left: 16px; margin-top: 4px; display: flex; flex-direction: column; gap: 3px; list-style-type: square; color: var(--text-secondary);">
-            ${villages.map((v) => `<li>${formatVillageLine(v)}</li>`).join("")}
-        </ul>`;
-    } else {
-        html += `<div style="color: var(--text-muted); font-size: 0.72rem; margin-top: 4px;">ไม่พบชื่อหมู่บ้านในแหล่งข้อมูล</div>`;
-    }
-    html += `</div>`;
-
-    if (cat.tambons.length > 0) {
+    if (hasVillages) {
         html += `<div>
             <b style="color: var(--text-primary); display: flex; align-items: center; gap: 4px;">
-                <i class="fa-solid fa-map-location-dot" style="color: #3b82f6; font-size: 0.8rem;"></i>
-                <span>ตำบล / แขวง ในรัศมี:</span>
+                <i class="fa-solid fa-house-chimney" style="color: #f97316; font-size: 0.8rem;"></i>
+                <span>ตำบล / แขวง ในรัศมี (${villages.length}):</span>
             </b>
             <ul style="padding-left: 16px; margin-top: 4px; display: flex; flex-direction: column; gap: 3px; list-style-type: square; color: var(--text-secondary);">
-                ${cat.tambons.map((t) => `<li>${t}</li>`).join("")}
+                ${villages.map((v) => `<li>${v.name} <span style="color: var(--text-muted);">(${v.amphoe}, ${formatRadius(v.dist)})</span></li>`).join("")}
             </ul>
         </div>`;
     }
@@ -1304,6 +1278,56 @@ function createCustomMarkerIcon(color, reportType) {
     });
 }
 
+// ==============================================================================
+// 🏷️ Pin Label Collision Detection
+// ==============================================================================
+function updateTooltipVisibility() {
+    if (typeof pins === 'undefined' || pins.length === 0) return;
+    
+    const tooltips = [];
+    pins.forEach(pin => {
+        if (!pin.marker) return;
+        const tooltip = pin.marker.getTooltip();
+        if (tooltip && tooltip._container) {
+            // Only consider if in map bounds
+            if (map.getBounds().contains(pin.marker.getLatLng())) {
+                tooltip._container.style.visibility = 'visible';
+                tooltip._container.style.opacity = '1';
+                tooltips.push(tooltip._container);
+            } else {
+                tooltip._container.style.visibility = 'hidden';
+            }
+        }
+    });
+
+    // Simple bounding box collision detection
+    for (let i = 0; i < tooltips.length; i++) {
+        const t1 = tooltips[i];
+        if (t1.style.visibility === 'hidden') continue;
+        const rect1 = t1.getBoundingClientRect();
+
+        for (let j = i + 1; j < tooltips.length; j++) {
+            const t2 = tooltips[j];
+            if (t2.style.visibility === 'hidden') continue;
+            const rect2 = t2.getBoundingClientRect();
+
+            const padding = 2; // buffer
+            const overlap = !(
+                rect1.right + padding < rect2.left || 
+                rect1.left - padding > rect2.right || 
+                rect1.bottom + padding < rect2.top || 
+                rect1.top - padding > rect2.bottom
+            );
+            
+            if (overlap) {
+                // Hide the overlapping tooltip
+                t2.style.visibility = 'hidden';
+                t2.style.opacity = '0';
+            }
+        }
+    }
+}
+
 function addNewPin(lat, lng, label = "", radius = null, color = null, id = null, adminInfo = null, reportType = null) {
     const finalId = id || Date.now();
     const finalRadius = radius !== null ? parseFloat(radius) : parseFloat(pinRadiusInput.value) || 1000;
@@ -1334,6 +1358,16 @@ function addNewPin(lat, lng, label = "", radius = null, color = null, id = null,
         draggable: true,
         zIndexOffset: 1000,
     }).addTo(map);
+
+    // Bind permanent tooltip
+    marker.bindTooltip(finalLabel, {
+        permanent: true,
+        direction: "bottom",
+        className: "pin-permanent-tooltip",
+        offset: [0, 15]
+    });
+    
+    setTimeout(updateTooltipVisibility, 100);
 
     const pinObj = {
         id: finalId,
@@ -1404,6 +1438,17 @@ function addNewPin(lat, lng, label = "", radius = null, color = null, id = null,
     if (!label) {
         map.panTo(latlng);
     }
+
+    // Auto-trigger scan for newly placed pin
+    setTimeout(() => {
+        const cards = document.querySelectorAll(".pin-card");
+        for (const card of cards) {
+            if (card.dataset.id === finalId) {
+                triggerPinScan(pinObj, card);
+                break;
+            }
+        }
+    }, 200);
 
     return pinObj;
 }
@@ -1512,7 +1557,6 @@ function renderPinsList() {
             <div class="pin-card-header">
                 <input type="text" class="pin-title-edit" value="${pin.label}" title="คลิกเพื่อแก้ไขชื่อ" />
                 <div class="pin-actions">
-                    <button class="card-btn fly-btn" title="ซูมไปจุดนี้"><i class="fa-solid fa-crosshairs"></i></button>
                     <button class="card-btn delete-btn" title="ลบหมุด"><i class="fa-solid fa-trash-can"></i></button>
                 </div>
             </div>
@@ -1557,18 +1601,21 @@ function renderPinsList() {
 
         // Event: Edit Label
         const titleInput = card.querySelector(".pin-title-edit");
+        titleInput.addEventListener("input", (e) => {
+            pin.label = e.target.value || `จุดปักหมุดที่ ${pins.indexOf(pin) + 1}`;
+            updateMarkerPopup(pin.marker, pin.label, pin.lat, pin.lng, pin.id, pin.adminInfo, pin.reportType);
+            pin.marker.setTooltipContent(pin.label);
+            updateTooltipVisibility();
+        });
         titleInput.addEventListener("change", (e) => {
             pin.label = e.target.value.trim() || `จุดปักหมุดที่ ${pins.indexOf(pin) + 1}`;
             titleInput.value = pin.label;
-            updateMarkerPopup(pin.marker, pin.label, pin.lat, pin.lng, pin.id, pin.adminInfo);
+            updateMarkerPopup(pin.marker, pin.label, pin.lat, pin.lng, pin.id, pin.adminInfo, pin.reportType);
+            pin.marker.setTooltipContent(pin.label);
+            setTimeout(updateTooltipVisibility, 50);
             savePins();
         });
 
-        // Event: Fly to Pin
-        card.querySelector(".fly-btn").addEventListener("click", () => {
-            map.flyTo([pin.lat, pin.lng], 15);
-            pin.marker.openPopup();
-        });
 
         // Event: Delete Pin
         card.querySelector(".delete-btn").addEventListener("click", () => {
@@ -1585,6 +1632,7 @@ function renderPinsList() {
             radiusIndicator.textContent = formatRadius(val);
             pin.radius = val;
             pin.circle.setRadius(val);
+            pin.scanResultsCache = null; // Clear cache on radius change
             if (scanBtnText) {
                 scanBtnText.textContent = `ตรวจสอบพื้นที่ในรัศมี (${formatRadius(val)})`;
             }
@@ -1612,36 +1660,43 @@ function renderPinsList() {
                 scanResults.classList.add("hidden");
                 return;
             }
-            
-            scanResults.classList.remove("hidden");
-            
-            if (!subdistrictsGeoJSON || !hospitalsLoaded) {
-                scanResults.innerHTML = `<div style="color: var(--text-muted); text-align: center; padding: 6px;"><i class="fa-solid fa-spinner fa-spin" style="margin-right: 5px;"></i> กำลังโหลดข้อมูลระบบ GIS พื้นหลัง...</div>`;
-                let checkInterval = setInterval(() => {
-                    if (subdistrictsGeoJSON && hospitalsLoaded) {
-                        clearInterval(checkInterval);
-                        runLocalScan();
-                    }
-                }, 500);
-                return;
-            }
-            
-            runLocalScan();
-            
-            async function runLocalScan() {
-                const cat = scanBoundariesLocally(pin.lat, pin.lng, pin.radius);
-                const hospitals = scanHospitalsInRadius(pin.lat, pin.lng, pin.radius);
-                scanResults.innerHTML = renderRadiusScanResults(cat, hospitals, [], true);
-
-                const villages = await scanVillagesInRadius(pin.lat, pin.lng, pin.radius);
-                if (!scanResults.classList.contains("hidden")) {
-                    scanResults.innerHTML = renderRadiusScanResults(cat, hospitals, villages, false);
-                }
-            }
+            triggerPinScan(pin, card);
         });
 
         pinsList.appendChild(card);
     });
+}
+
+function triggerPinScan(pin, card) {
+    const scanResults = card ? card.querySelector(".radius-scan-results") : null;
+    if (!scanResults) return;
+
+    scanResults.classList.remove("hidden");
+
+    function runLocalScan() {
+        const cat = scanBoundariesLocally(pin.lat, pin.lng, pin.radius);
+        const hospitals = scanHospitalsInRadius(pin.lat, pin.lng, pin.radius);
+        const villages = scanVillagesInRadius(pin.lat, pin.lng, pin.radius);
+
+        pin.scanResultsCache = {
+            villages: villages.map(v => ({ "ชื่อ": `${v.name} (${v.amphoe})`, "ระยะทาง_เมตร": Math.round(v.dist) }))
+        };
+
+        scanResults.innerHTML = renderRadiusScanResults(cat, hospitals, villages, false);
+    }
+
+    if (!subdistrictsGeoJSON || !hospitalsLoaded) {
+        scanResults.innerHTML = `<div style="color: var(--text-muted); text-align: center; padding: 6px;"><i class="fa-solid fa-spinner fa-spin" style="margin-right: 5px;"></i> กำลังโหลดข้อมูลระบบ GIS พื้นหลัง...</div>`;
+        let checkInterval = setInterval(() => {
+            if (subdistrictsGeoJSON && hospitalsLoaded) {
+                clearInterval(checkInterval);
+                runLocalScan();
+            }
+        }, 500);
+        return;
+    }
+
+    runLocalScan();
 }
 
 // Clear all pins
@@ -1743,17 +1798,58 @@ exportBtn.addEventListener("click", () => {
         alert("ยังไม่มีพิกัดปักหมุดเพื่อส่งออกข้อมูล");
         return;
     }
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(
-        JSON.stringify(pins.map(p => ({
-            label: p.label,
-            lat: p.lat,
-            lng: p.lng,
-            radius: p.radius,
-            color: p.color,
-            reportType: p.reportType || "general",
-            adminInfo: p.adminInfo
-        })), null, 2)
-    );
+
+    const exportData = [];
+
+    for (const p of pins) {
+        const rt = REPORT_TYPES[p.reportType || "general"] || REPORT_TYPES.general;
+        
+        let areaNames = [];
+        let hospitalsData = [];
+        
+        if (subdistrictsGeoJSON && hospitalsLoaded) {
+            const cat = scanBoundariesLocally(p.lat, p.lng, p.radius);
+            if (cat && cat.municipalities) {
+                areaNames = [
+                    ...cat.municipalities,
+                    ...(cat.tambons || []).map(t => "ตำบล" + t),
+                    ...(cat.amphoes || []).map(a => "อำเภอ" + a)
+                ];
+            }
+            
+            const hospitals = scanHospitalsInRadius(p.lat, p.lng, p.radius) || [];
+            hospitalsData = hospitals.map(h => ({
+                "ชื่อ": h.hosname,
+                "ระยะทาง_เมตร": Math.round(h.distance)
+            }));
+        }
+
+        const villagesData = p.scanResultsCache ? p.scanResultsCache.villages : [];
+
+        exportData.push({
+            "รหัสอ้างอิง": p.id,
+            "ชื่อหมุด": p.label,
+            "ละติจูด": p.lat,
+            "ลองจิจูด": p.lng,
+            "รัศมี_เมตร": p.radius,
+            "สี": p.color,
+            "ประเภทรายงาน_รหัส": p.reportType || "general",
+            "ประเภทรายงาน_ชื่อ": rt.label,
+            "ข้อมูลการปกครอง": p.adminInfo ? {
+                "พื้นที่ดูแล": p.adminInfo.localGov,
+                "ตำบล_แขวง": p.adminInfo.tambon,
+                "อำเภอ_เขต": p.adminInfo.amphoe,
+                "จังหวัด": p.adminInfo.province
+            } : null,
+            "ผลการตรวจสอบรัศมี": {
+                "องค์กรปกครองส่วนท้องถิ่น_ที่อยู่ในรัศมี": areaNames,
+                "โรงพยาบาล_อนามัย_ในรัศมี": hospitalsData,
+                "หมู่บ้าน_ชุมชน_ในรัศมี": villagesData
+            }
+        });
+    }
+
+    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportData, null, 2));
     const downloadAnchor = document.createElement("a");
     downloadAnchor.setAttribute("href", dataStr);
     downloadAnchor.setAttribute("download", `map_pins_${Date.now()}.json`);
@@ -1777,23 +1873,42 @@ importFileInput.addEventListener("change", (e) => {
             
             if (confirm(`พบข้อมูลพิกัดจำนวน ${importedList.length} รายการ คุณต้องการนำเข้ามาเพิ่มใช่หรือไม่?`)) {
                 importedList.forEach(p => {
-                    if (p.lat && p.lng) {
+                    const lat = p.lat !== undefined ? p.lat : p["ละติจูด"];
+                    const lng = p.lng !== undefined ? p.lng : p["ลองจิจูด"];
+                    const label = p.label !== undefined ? p.label : p["ชื่อหมุด"];
+                    const radius = p.radius !== undefined ? p.radius : p["รัศมี_เมตร"];
+                    const color = p.color !== undefined ? p.color : p["สี"];
+                    const reportType = p.reportType !== undefined ? p.reportType : p["ประเภทรายงาน_รหัส"];
+                    
+                    let adminInfo = p.adminInfo;
+                    if (!adminInfo && p["ข้อมูลการปกครอง"]) {
+                        adminInfo = {
+                            localGov: p["ข้อมูลการปกครอง"]["พื้นที่ดูแล"] || "",
+                            tambon: p["ข้อมูลการปกครอง"]["ตำบล_แขวง"] || "",
+                            amphoe: p["ข้อมูลการปกครอง"]["อำเภอ_เขต"] || "",
+                            province: p["ข้อมูลการปกครอง"]["จังหวัด"] || ""
+                        };
+                    }
+
+                    const id = p.id !== undefined ? p.id : p["รหัสอ้างอิง"];
+
+                    if (lat && lng) {
                         addNewPin(
-                            parseFloat(p.lat), 
-                            parseFloat(p.lng), 
-                            p.label || "", 
-                            p.radius || null, 
-                            p.color || null,
-                            p.id || null,
-                            p.adminInfo || null,
-                            p.reportType || "general"
+                            parseFloat(lat), 
+                            parseFloat(lng), 
+                            label || "", 
+                            radius || null, 
+                            color || null,
+                            id || null,
+                            adminInfo || null,
+                            reportType || "general"
                         );
                     }
                 });
                 
                 if (pins.length > 0) {
                     const lastPin = pins[pins.length - 1];
-                    map.flyTo([lastPin.lat, lastPin.lng], 12);
+                    map.flyTo([lastPin.lat, lastPin.lng], 11);
                 }
             }
         } catch (err) {
@@ -1862,7 +1977,7 @@ function setupGPSEvents() {
                 .then(pos => {
                     pinLatInput.value = pos.lat;
                     pinLngInput.value = pos.lng;
-                    map.flyTo([pos.lat, pos.lng], 16);
+                    map.flyTo([pos.lat, pos.lng], 14);
                 })
                 .catch(err => {
                     handleGPSError(err);
@@ -1890,7 +2005,7 @@ function setupGPSEvents() {
                     const addedPin = addNewPin(pos.lat, pos.lng, "ตำแหน่งปัจจุบันของฉัน (GPS)");
                     
                     // Fly to position and open its popup
-                    map.flyTo([pos.lat, pos.lng], 16);
+                    map.flyTo([pos.lat, pos.lng], 14);
                     setTimeout(() => {
                         if (addedPin && addedPin.marker) {
                             addedPin.marker.openPopup();
@@ -1961,7 +2076,7 @@ function performSearch() {
     if (coordMatch) {
         const lat = parseFloat(coordMatch[1]);
         const lng = parseFloat(coordMatch[2]);
-        map.flyTo([lat, lng], 15);
+        map.flyTo([lat, lng], 13);
         addNewPin(lat, lng, `ค้นหาพิกัด: ${query}`);
         searchInput.value = "";
         return;
@@ -2016,7 +2131,7 @@ function renderSearchResults(results) {
         `;
         
         resultItem.addEventListener("click", () => {
-            map.flyTo([lat, lon], 14);
+            map.flyTo([lat, lon], 13);
             addNewPin(lat, lon, shortName);
             searchResultsPanel.classList.add("hidden");
             searchInput.value = "";
