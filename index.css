@@ -232,6 +232,86 @@ html, body {
     border-bottom: 1px solid var(--border-color);
 }
 
+/* Report Filter */
+.report-filter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.report-filter-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+    user-select: none;
+}
+
+.report-filter-item:hover {
+    background-color: var(--bg-tertiary);
+}
+
+.report-filter-item input[type="checkbox"] {
+    display: none;
+}
+
+.filter-checkmark {
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--border-color);
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    transition: all 0.15s ease;
+    background-color: var(--bg-primary);
+}
+
+.filter-checkmark::after {
+    content: "";
+    width: 6px;
+    height: 10px;
+    border: solid transparent;
+    border-width: 0 2.5px 2.5px 0;
+    transform: rotate(45deg) translate(-1px, -1px);
+    opacity: 0;
+    transition: opacity 0.15s ease;
+    margin-top: -1px;
+}
+
+.report-filter-item input[type="checkbox"]:checked + .filter-checkmark {
+    background-color: var(--accent-color);
+    border-color: var(--accent-color);
+}
+
+.report-filter-item input[type="checkbox"]:checked + .filter-checkmark::after {
+    opacity: 1;
+    border-color: #fff;
+}
+
+.filter-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.filter-label {
+    font-size: 0.85rem;
+    color: var(--text-primary);
+    font-weight: 400;
+}
+
+.filter-divider {
+    height: 1px;
+    background-color: var(--border-color);
+    margin: 6px 0;
+}
+
 .section-title {
     font-size: 0.92rem;
     font-weight: 600;

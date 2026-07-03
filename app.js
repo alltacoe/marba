@@ -104,6 +104,92 @@ function setupReportTypeChips() {
     chips.forEach(c => c.style.setProperty("--chip-color", c.dataset.color));
 }
 
+// ==============================================================================
+// 🔽 Report Type Filter (Checkbox-based show/hide)
+// ==============================================================================
+function setupReportFilter() {
+    const allCheckbox = reportFilterList.querySelector('[data-type="all"]');
+
+    reportFilterCheckboxes.forEach(checkbox => {
+        // Click on the label wrapper to trigger checkbox (since checkbox is display:none)
+        const label = checkbox.closest(".report-filter-item");
+        if (label) {
+            label.addEventListener("click", (e) => {
+                // Prevent native label->checkbox toggle (doesn't work with display:none anyway)
+                e.preventDefault();
+                e.stopPropagation();
+                checkbox.checked = !checkbox.checked;
+                checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+        }
+
+        checkbox.addEventListener("change", (e) => {
+            const type = checkbox.dataset.type;
+
+            // "All" checkbox logic: sync with individual checkboxes
+            if (type === "all") {
+                const isChecked = checkbox.checked;
+                reportFilterCheckboxes.forEach(cb => {
+                    if (cb.dataset.type !== "all") {
+                        cb.checked = isChecked;
+                    }
+                });
+            } else {
+                // Update "All" checkbox state based on individual checkboxes
+                const individualCheckboxes = Array.from(reportFilterCheckboxes).filter(
+                    cb => cb.dataset.type !== "all"
+                );
+                const allChecked = individualCheckboxes.every(cb => cb.checked);
+                if (allCheckbox) {
+                    allCheckbox.checked = allChecked;
+                }
+            }
+
+            applyReportFilter();
+        });
+    });
+}
+
+function applyReportFilter() {
+    const allCheckbox = reportFilterList.querySelector('[data-type="all"]');
+    const allChecked = allCheckbox && allCheckbox.checked;
+
+    if (allChecked) {
+        // Show all pins — restore layers to map if removed
+        pins.forEach(pin => {
+            if (pin.marker && !map.hasLayer(pin.marker)) {
+                map.addLayer(pin.marker);
+            }
+            if (pin.circle && !map.hasLayer(pin.circle)) {
+                map.addLayer(pin.circle);
+            }
+        });
+        return;
+    }
+
+    // Build list of visible types
+    const visibleTypes = new Set();
+    reportFilterCheckboxes.forEach(cb => {
+        if (cb.dataset.type !== "all" && cb.checked) {
+            visibleTypes.add(cb.dataset.type);
+        }
+    });
+
+    pins.forEach(pin => {
+        const pinType = pin.reportType || "general";
+        const isVisible = visibleTypes.has(pinType);
+
+        if (pin.marker) {
+            if (isVisible) {
+                map.hasLayer(pin.marker) || map.addLayer(pin.marker);
+                pin.circle && (map.hasLayer(pin.circle) || map.addLayer(pin.circle));
+            } else {
+                map.hasLayer(pin.marker) && map.removeLayer(pin.marker);
+                pin.circle && map.hasLayer(pin.circle) && map.removeLayer(pin.circle);
+            }
+        }
+    });
+}
 
 
 // Basemaps definition
@@ -153,6 +239,8 @@ const sidebarCloseBtn = document.getElementById("sidebar-close-btn");
 const fabAddPin = document.getElementById("fab-add-pin");
 const gpsAutofillBtn = document.getElementById("gps-autofill-btn");
 const fabGps = document.getElementById("fab-gps");
+const reportFilterList = document.getElementById("report-filter-list");
+const reportFilterCheckboxes = document.querySelectorAll(".report-filter-checkbox");
 
 // ==============================================================================
 // 🚀 Page Setup and Lifecycle
@@ -165,6 +253,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     setupEventListeners();
     setupMobileMenu();
     setupReportTypeChips();
+    setupReportFilter();
     loadSubdistrictsGIS();
     loadHospitals();
 });
@@ -1435,6 +1524,9 @@ function addNewPin(lat, lng, label = "", radius = null, color = null, id = null,
     savePins();
     renderPinsList();
     
+    // Re-apply filter so the new pin shows/hides correctly
+    applyReportFilter();
+    
     if (!label) {
         map.panTo(latlng);
     }
@@ -1750,28 +1842,46 @@ async function loadPins() {
         const serverPins = await resp.json();
 
         if (Array.isArray(serverPins) && serverPins.length > 0) {
+            // Check localStorage for any pins that might not be on server
+            const stored = localStorage.getItem(pinsLocalStorageKey);
+            if (stored) {
+                const rawList = JSON.parse(stored);
+                if (Array.isArray(rawList) && rawList.length > 0) {
+                    // Merge: add any pins from localStorage that aren't already on server
+                    const serverIds = new Set(serverPins.map(p => p.id));
+                    let mergedCount = 0;
+                    rawList.forEach(p => {
+                        if (!serverIds.has(p.id)) {
+                            serverPins.push(p);
+                            mergedCount++;
+                        }
+                    });
+                    if (mergedCount > 0) {
+                        console.log(`🔄 Merged ${mergedCount} pin(s) from localStorage into server data`);
+                    }
+                }
+            }
             serverPins.forEach(p => {
                 addNewPin(p.lat, p.lng, p.label, p.radius, p.color, p.id, p.adminInfo, p.reportType || "general");
             });
             // Clear any stale localStorage data
             localStorage.removeItem(pinsLocalStorageKey);
             console.log(`✅ Loaded ${serverPins.length} pin(s) from server (pins.json)`);
-            return;
-        }
-
-        // 2️⃣ Server returned empty — check localStorage migration
-        const stored = localStorage.getItem(pinsLocalStorageKey);
-        if (stored) {
-            const rawList = JSON.parse(stored);
-            if (Array.isArray(rawList) && rawList.length > 0) {
-                console.log(`🔄 Migrating ${rawList.length} pin(s) from localStorage → server...`);
-                rawList.forEach(p => {
-                    addNewPin(p.lat, p.lng, p.label, p.radius, p.color, p.id, p.adminInfo, p.reportType || "general");
-                });
-                // Save migrated pins to server and clear localStorage
-                savePins();
-                localStorage.removeItem(pinsLocalStorageKey);
-                console.log("✅ Migration complete — data saved to pins.json");
+        } else {
+            // 2️⃣ Server returned empty — check localStorage migration
+            const stored = localStorage.getItem(pinsLocalStorageKey);
+            if (stored) {
+                const rawList = JSON.parse(stored);
+                if (Array.isArray(rawList) && rawList.length > 0) {
+                    console.log(`🔄 Migrating ${rawList.length} pin(s) from localStorage → server...`);
+                    rawList.forEach(p => {
+                        addNewPin(p.lat, p.lng, p.label, p.radius, p.color, p.id, p.adminInfo, p.reportType || "general");
+                    });
+                    // Save migrated pins to server and clear localStorage
+                    savePins();
+                    localStorage.removeItem(pinsLocalStorageKey);
+                    console.log("✅ Migration complete — data saved to pins.json");
+                }
             }
         }
     } catch (err) {
@@ -1789,6 +1899,9 @@ async function loadPins() {
             console.error("Failed to load from localStorage too:", e2);
         }
     }
+    // Apply filter after pins are loaded (server or localStorage)
+    console.log(`[DBG] Total pins loaded: ${pins.length}`);
+    applyReportFilter();
 }
 
 
